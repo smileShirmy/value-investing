@@ -5,6 +5,7 @@ import type {
   EastMoneyCashFlowResponse,
   EastMoneyData,
   EastMoneyDividendResponse,
+  EastMoneyMainIndicatorResponse,
   EastMoneyResponseWrap,
   PrimaryBusinessResponseData,
   SinaFinanceData,
@@ -430,6 +431,44 @@ async function getDividend(
 }
 
 /**
+ * 东方财富 F10 主要指标
+ *
+ * 对银行股会返回净息差、不良率、拨备覆盖率、资本充足率、存贷比、员工人数等专项字段，
+ * 这些字段在通用三大报表里没有，但属于银行分析的核心指标。
+ * 数据按报告期（含季报）返回，本地缓存后可反复处理，避免频繁触发接口限频。
+ */
+async function getMainIndicators(
+  code: string,
+): Promise<EastMoneyMainIndicatorResponse[] | null> {
+  if (isHKCode(code)) {
+    return null;
+  }
+
+  const SECUCODE = toSECUCODE(code);
+  const res = await axios.get<
+    EastMoneyResponseWrap<EastMoneyMainIndicatorResponse>
+  >(FINANCE_URL_V1, {
+    params: {
+      reportName: "RPT_F10_FINANCE_MAINFINADATA",
+      columns: "ALL",
+      quoteColumns: "",
+      filter: `(SECUCODE="${SECUCODE}")`,
+      pageNumber: 1,
+      pageSize: 100,
+      sortTypes: -1,
+      sortColumns: "REPORT_DATE",
+      source: "F10",
+      client: "PC",
+      v: v(),
+    },
+  });
+  if (res.data.success) {
+    return res.data.result.data;
+  }
+  return null;
+}
+
+/**
  * 获取人民币兑港币汇率（HKD/CNY，即 1 人民币可兑换多少港币）
  *
  * 使用免费的 ExchangeRate-API（数据源：欧洲央行），每天自动更新。
@@ -452,6 +491,7 @@ async function fetchAStockData(stockItem: StockItem) {
     getPrimaryBusinessData(code),
     getCashflow(code),
     getDividend(code),
+    getMainIndicators(code),
   ]);
 
   if (res.some((v) => v === null)) {
@@ -466,6 +506,7 @@ async function fetchAStockData(stockItem: StockItem) {
     primaryBusiness,
     eastMoneyCashFlow,
     dividendData,
+    mainIndicators,
   ] = res;
 
   const sinData: SinaFinanceData = {
@@ -487,6 +528,7 @@ async function fetchAStockData(stockItem: StockItem) {
       totalSharesOutstanding: 0,
     },
     dividendData,
+    mainIndicators,
   } as EastMoneyData;
 
   const data = {
@@ -551,7 +593,7 @@ export async function main() {
       `正在获取 ${stock.name}(${stock.code}) 的数据...（${i + 1}/${stockData.length}）`,
     );
     if (i > 0) {
-      await sleep(10000);
+      await sleep(1000);
     }
     try {
       await fetchAStockData(stock);
@@ -559,10 +601,7 @@ export async function main() {
         `获取 ${stock.name}(${stock.code}) 数据成功（${i + 1}/${stockData.length}）`,
       );
     } catch (error) {
-      console.error(
-        `获取 ${stock.name}(${stock.code}) 失败，已跳过：`,
-        error,
-      );
+      console.error(`获取 ${stock.name}(${stock.code}) 失败，已跳过：`, error);
     }
   }
 

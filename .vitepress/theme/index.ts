@@ -16,6 +16,11 @@ import CompareDataTable from "../components/table/compare-data-table.vue";
 import CompareReturnTable from "../components/table/compare-return-table.vue";
 import CompareTurnoverRateTable from "../components/table/compare-turnover-rate-table.vue";
 import ComparePrimaryBusinessTable from "../components/table/compare-primary-business-table.vue";
+import BankInterestTable from "../components/table/bank-interest-table.vue";
+import BankProfitTable from "../components/table/bank-profit-table.vue";
+import BankBalanceTable from "../components/table/bank-balance-table.vue";
+import BankQualityTable from "../components/table/bank-quality-table.vue";
+import BankStructureChart from "../components/shared/bank-structure-chart.vue";
 import ProfitValuation from "../components/valuation/profit-valuation.vue";
 import ProfitValuationGroup from "../components/valuation/profit-valuation-group.vue";
 import ValuationEvaluation from "../components/value-evaluation/value-evaluation.vue";
@@ -49,6 +54,13 @@ export default define<Theme>({
     app.component("ReturnTable", ReturnTable);
     app.component("TurnoverRateTable", TurnoverRateTable);
     app.component("PrimaryBusinessTable", PrimaryBusinessTable);
+
+    // 银行专用（报表结构与制造业不同，不能复用上面的组件）
+    app.component("BankInterestTable", BankInterestTable);
+    app.component("BankProfitTable", BankProfitTable);
+    app.component("BankBalanceTable", BankBalanceTable);
+    app.component("BankQualityTable", BankQualityTable);
+    app.component("BankStructureChart", BankStructureChart);
 
     // 同行对比
     app.component("CompareDataTable", CompareDataTable);

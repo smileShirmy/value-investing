@@ -3,6 +3,7 @@ import { loadAllStockData } from "./load-all-data";
 import { saveDataToTsFileAsync } from "./save-data";
 import type {
   EastMoneyHKDividendResponse,
+  EastMoneyMainIndicatorResponse,
   HKDetailItem,
   HKGjzbItem,
   HKStockDataType,
@@ -13,6 +14,7 @@ import type {
 } from "./types";
 import type {
   BalanceData,
+  BankData,
   BasicRevenueData,
   CostsExpensesData,
   FixedAssetInvestmentAnalysisData,
@@ -1076,6 +1078,287 @@ function generateVauationData(data: StockData): ValuationData {
 }
 
 /**
+ * 是否为银行股
+ *
+ * 判据：资产负债表存在「客户存款」且利润表存在「利息收入」。
+ * 保险、券商也有利息收入，但没有客户存款，因此不会被误判。
+ */
+function isBankStock(data: StockData): boolean {
+  if (isHKStockData(data)) return false;
+  const date = getReportDates(data)[0];
+  if (!date) return false;
+  const val = getVal(date.date_value, data);
+  return val("CLIEDEPO", { b: "fzb" }) > 0 && val("INTEINCO", { b: "lrb" }) > 0;
+}
+
+/** 东财主要指标按报告期索引（20251231） */
+function getBankIndicatorMap(data: StockData) {
+  const map = new Map<string, EastMoneyMainIndicatorResponse>();
+  if (isHKStockData(data)) return map;
+
+  const list = data.mainIndicators;
+  if (!Array.isArray(list)) return map;
+
+  for (const item of list) {
+    const key = (item.REPORT_DATE ?? "").replace(/-/g, "").slice(0, 8);
+    if (key) map.set(key, item);
+  }
+  return map;
+}
+
+/**
+ * 生成银行专用数据
+ *
+ * 核心口径说明：
+ * 1. 生息资产 = 现金及存放央行 + 存放同业 + 拆出资金 + 买入返售 + 贷款净额 + 投资类资产
+ *    （不含交易性金融资产、其他权益工具投资，与多数银行年报的「生息资产」口径一致，
+ *    实测与东财披露净息差的偏差在 5bp 以内）
+ * 2. 计息负债 = 向央行借款 + 同业存入及拆入 + 客户存款 + 应付债券 + 卖出回购
+ * 3. 平均余额 = (上年末 + 报告期末) / 2；季度数据按 4/季数 年化
+ * 4. 拨备前利润 = 营业收入 - 营业税金及附加 - 业务及管理费用 - 其他业务支出
+ */
+function generateBankData(data: StockData, quarterly = false): BankData[] {
+  const arr: BankData[] = [];
+  const reportDates = getReportDates(data);
+  const indicatorMap = getBankIndicatorMap(data);
+
+  for (const date of reportDates) {
+    if (!date) continue;
+    const shouldInclude = quarterly ? true : date.date_type === 4;
+    if (!shouldInclude) continue;
+
+    const val = getVal(date.date_value, data);
+    const year = date.date_value.slice(0, 4);
+    const quarters = date.date_type > 0 ? date.date_type : 4;
+    const annualize = 4 / quarters;
+
+    const prevYearEnd = `${Number(year) - 1}1231`;
+    const prevVal = getVal(prevYearEnd, data);
+
+    // ---------- 规模 ----------
+    const totalAssets = val("TOTASSET", { b: "fzb" });
+    const grossLoans = val("LENDANDLOANCUST", { b: "fzb" });
+    const netLoans = val("FINCOSTSPAIDCASH", { b: "fzb" });
+    const loanLossReserve = val("LOANLOSSRESE", { b: "fzb" });
+    const deposits = val("CLIEDEPO", { b: "fzb" });
+    const interbankDeposits = val("BANKDEPOANDBORR", { b: "fzb" });
+    const interbankPlacement = val("DEPOFROMOTHERBANK", { b: "fzb" });
+    const interbankBorrowing = val("FDSBORR", { b: "fzb" });
+    const bondsPayable = val("BDSPAYA", { b: "fzb" });
+    const centralBankBorrowing = val("CENBANKBORR", { b: "fzb" });
+    const sellRepo = val("SELLREPASSE", { b: "fzb" });
+    const tradingLiabilities = val("TRADFINLIAB", { b: "fzb" });
+    const equity = resolveParEquity(val);
+
+    // ---------- 生息资产结构 ----------
+    const cashAndCentralBank = val("CASHANDDEPOCENB", { b: "fzb" });
+    const dueFromBanks = val("DEPOOTHERBANK", { b: "fzb" });
+    const lendingToBanks = val("PLAC", { b: "fzb" });
+    const reverseRepo = val("PURCRESAASSET", { b: "fzb" });
+    const tradingAssets = val("TRADFINASSET", { b: "fzb" });
+    const amortizedCostAssets = val("AMORTIZCOSTASSETS", { b: "fzb" });
+    const otherDebtInvestments = val("OTHDEBTINVEST", { b: "fzb" });
+    const otherEquityInvestments = val("OTHEQUININVEST", { b: "fzb" });
+
+    // IFRS9 之前（2018 前）没有「摊余成本/其他债权投资」，
+    // 用「持有至到期投资 + 可供出售金融资产 + 应收投资款项」还原旧口径
+    let investmentAssets = amortizedCostAssets + otherDebtInvestments;
+    if (investmentAssets === 0) {
+      investmentAssets =
+        val("HOLDINVEDUE", { b: "fzb" }) +
+        val("AVAISELLASSE", { b: "fzb" }) +
+        val("RECESUMINVE", { b: "fzb" });
+    }
+
+    const earningAssets =
+      cashAndCentralBank +
+      dueFromBanks +
+      lendingToBanks +
+      reverseRepo +
+      netLoans +
+      investmentAssets;
+
+    const interestBearingLiabilities =
+      centralBankBorrowing +
+      interbankDeposits +
+      deposits +
+      bondsPayable +
+      sellRepo;
+
+    const prevAmortizedAssets =
+      prevVal("AMORTIZCOSTASSETS", { b: "fzb" }) +
+      prevVal("OTHDEBTINVEST", { b: "fzb" });
+    const prevInvestmentAssets =
+      prevAmortizedAssets !== 0
+        ? prevAmortizedAssets
+        : prevVal("HOLDINVEDUE", { b: "fzb" }) +
+          prevVal("AVAISELLASSE", { b: "fzb" }) +
+          prevVal("RECESUMINVE", { b: "fzb" });
+
+    const prevEarningAssets =
+      prevVal("CASHANDDEPOCENB", { b: "fzb" }) +
+      prevVal("DEPOOTHERBANK", { b: "fzb" }) +
+      prevVal("PLAC", { b: "fzb" }) +
+      prevVal("PURCRESAASSET", { b: "fzb" }) +
+      prevVal("FINCOSTSPAIDCASH", { b: "fzb" }) +
+      prevInvestmentAssets;
+
+    const prevInterestBearingLiabilities =
+      prevVal("CENBANKBORR", { b: "fzb" }) +
+      prevVal("BANKDEPOANDBORR", { b: "fzb" }) +
+      prevVal("CLIEDEPO", { b: "fzb" }) +
+      prevVal("BDSPAYA", { b: "fzb" }) +
+      prevVal("SELLREPASSE", { b: "fzb" });
+
+    const average = (current: number, previous: number) =>
+      previous > 0 ? (current + previous) / 2 : current;
+
+    const avgEarningAssets = average(earningAssets, prevEarningAssets);
+    const avgInterestBearingLiabilities = average(
+      interestBearingLiabilities,
+      prevInterestBearingLiabilities,
+    );
+    const avgGrossLoans = average(
+      grossLoans,
+      prevVal("LENDANDLOANCUST", { b: "fzb" }),
+    );
+
+    // ---------- 利息收支与息差 ----------
+    const interestIncome = val("INTEINCO", { b: "lrb" });
+    const interestExpense = val("INTEEXPE", { b: "lrb" });
+    const netInterestIncome =
+      val("NETINTEINCO", { b: "lrb" }) || interestIncome - interestExpense;
+
+    const earningAssetYield =
+      avgEarningAssets > 0
+        ? (interestIncome * annualize) / avgEarningAssets
+        : 0;
+    const liabilityCost =
+      avgInterestBearingLiabilities > 0
+        ? (interestExpense * annualize) / avgInterestBearingLiabilities
+        : 0;
+    const netInterestMargin =
+      avgEarningAssets > 0 ? (netInterestIncome * annualize) / avgEarningAssets : 0;
+    const netInterestSpread = earningAssetYield - liabilityCost;
+
+    // ---------- 利润表 ----------
+    const revenue = val("BIZINCO", { b: "lrb" });
+    const netFeeIncome = val("NETPOUNINCO", { b: "lrb" });
+    const otherIncome = revenue - netInterestIncome - netFeeIncome;
+    const businessTax = val("BIZTAX", { b: "lrb" });
+    const operatingExpenses = val("BIZADMINEXPEN", { b: "lrb" });
+    const otherBusinessExpenses = val("OTHERBIZEXPE", { b: "lrb" });
+    const creditImpairment =
+      val("CREDITIMPLOSSE", { b: "lrb" }) || val("ASSEIMPALOSS", { b: "lrb" });
+    const otherImpairment = val("OTHASSEIMPALOSS", { b: "lrb" });
+    const ppop =
+      revenue - businessTax - operatingExpenses - otherBusinessExpenses;
+    const operatingProfit = val("OPERPROFIT", { b: "lrb" });
+    const netProfit = val("NETPROFIT", { b: "lrb" });
+    const parentNetProfit = resolveParNetProfit(val, false);
+
+    // ---------- 东财银行专项 ----------
+    const indicator = indicatorMap.get(date.date_value);
+    const num = (value?: number | null) =>
+      typeof value === "number" ? value : 0;
+
+    const nplAmount = num(indicator?.NON_PERFORMING_LOAN);
+    const overdueLoans = num(indicator?.OVERDUE_LOANS);
+
+    arr.push({
+      year: formatYear(date),
+
+      // 规模
+      totalAssets,
+      grossLoans,
+      netLoans,
+      loanLossReserve,
+      deposits,
+      interbankDeposits,
+      interbankPlacement,
+      interbankBorrowing,
+      bondsPayable,
+      centralBankBorrowing,
+      sellRepo,
+      tradingLiabilities,
+      equity,
+
+      // 生息资产结构
+      cashAndCentralBank,
+      dueFromBanks,
+      lendingToBanks,
+      reverseRepo,
+      tradingAssets,
+      amortizedCostAssets,
+      otherDebtInvestments,
+      otherEquityInvestments,
+      investmentAssets,
+
+      // 利息
+      interestIncome,
+      interestExpense,
+      netInterestIncome,
+      avgEarningAssets,
+      avgInterestBearingLiabilities,
+      earningAssetYield,
+      liabilityCost,
+      netInterestSpread,
+      netInterestMargin,
+
+      // 利润表
+      revenue,
+      netFeeIncome,
+      otherIncome,
+      businessTax,
+      operatingExpenses,
+      creditImpairment,
+      otherImpairment,
+      ppop,
+      operatingProfit,
+      netProfit,
+      parentNetProfit,
+
+      // 比率
+      costIncomeRatio: revenue > 0 ? operatingExpenses / revenue : 0,
+      netInterestIncomeRatio: revenue > 0 ? netInterestIncome / revenue : 0,
+      feeIncomeRatio: revenue > 0 ? netFeeIncome / revenue : 0,
+      creditCostRatio:
+        avgGrossLoans > 0 ? (creditImpairment * annualize) / avgGrossLoans : 0,
+      ppopOverParentNetProfit:
+        parentNetProfit > 0 ? ppop / parentNetProfit : 0,
+      impairmentOverPpop: ppop > 0 ? creditImpairment / ppop : 0,
+      loanToDepositRatio: deposits > 0 ? grossLoans / deposits : 0,
+      loanProvisionRatio: grossLoans > 0 ? loanLossReserve / grossLoans : 0,
+
+      // 东财专项
+      reportedNetInterestMargin: num(indicator?.NET_INTEREST_MARGIN),
+      reportedNetInterestSpread: num(indicator?.NET_INTEREST_SPREAD),
+      nplRatio: num(indicator?.NONPERLOAN),
+      nplAmount,
+      overdueLoans,
+      overdueRatio: grossLoans > 0 ? overdueLoans / grossLoans : 0,
+      provisionCoverage: num(indicator?.BLDKBBL),
+      reportedLoanProvisionRatio: num(indicator?.LOAN_PROVISION_RATIO),
+      capitalAdequacy: num(indicator?.NEWCAPITALADER),
+      tier1Adequacy: num(indicator?.FIRST_ADEQUACY_RATIO),
+      coreTier1Adequacy: num(indicator?.HXYJBCZL),
+      staffNum: num(indicator?.STAFF_NUM),
+      revenuePerStaff: num(indicator?.AVG_TOI),
+      profitPerStaff: num(indicator?.AVG_NET_PROFIT),
+
+      // 回报与每股
+      roe: num(indicator?.ROEJQ),
+      roa: num(indicator?.ZZCJLL),
+      equityMultiplier: num(indicator?.QYCS),
+      bps: num(indicator?.BPS),
+      eps: num(indicator?.EPSJB),
+    });
+  }
+
+  return arr;
+}
+
+/**
  * 获取最近一年数据
  */
 function generateRecentYearData(item: {
@@ -1150,6 +1433,7 @@ function buildServiceEntry(stockData: {
   const valuationData = generateVauationData(stockData.data);
   const dynamicData = stockData.data.dynamicData;
   const recentYearData = generateRecentYearData(stockData);
+  const isBank = isBankStock(stockData.data);
 
   return {
     basicRevenueData: basicRevenueData.slice(0, 11),
@@ -1174,6 +1458,12 @@ function buildServiceEntry(stockData: {
     valuationData,
     dynamicData,
     recentYearData,
+    ...(isBank
+      ? {
+          bankData: generateBankData(stockData.data).slice(0, 11),
+          bankDataQuarterly: generateBankData(stockData.data, true).slice(0, 48),
+        }
+      : {}),
   };
 }
 

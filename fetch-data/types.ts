@@ -118,11 +118,68 @@ export interface DynamicData {
   low?: number;
 }
 
+/**
+ * 东方财富 F10 主要指标（RPT_F10_FINANCE_MAINFINADATA）
+ *
+ * 银行股会额外返回净息差、不良率、拨备覆盖率、资本充足率等专项字段，
+ * 非银行股的这些字段为 null。金额字段单位为元，比率字段单位为百分数。
+ */
+export interface EastMoneyMainIndicatorResponse {
+  SECUCODE: string;
+  SECURITY_CODE: string;
+  SECURITY_NAME_ABBR: string;
+  ORG_TYPE: string; // 银行 / 保险 / 证券 ...
+  REPORT_DATE: string; // "2025-12-31 00:00:00"
+  REPORT_TYPE: string; // 年报 / 三季报 ...
+  REPORT_DATE_NAME: string; // "2025年报"
+  NOTICE_DATE?: string | null;
+
+  // 通用盈利指标
+  EPSJB?: number | null; // 基本每股收益
+  BPS?: number | null; // 每股净资产
+  TOTALOPERATEREVE?: number | null; // 营业总收入
+  PARENTNETPROFIT?: number | null; // 归母净利润
+  TOTALOPERATEREVETZ?: number | null; // 营收同比
+  PARENTNETPROFITTZ?: number | null; // 归母净利润同比
+  ROEJQ?: number | null; // 加权ROE(%)
+  ROEKCJQ?: number | null; // 扣非加权ROE(%)
+  ZZCJLL?: number | null; // 总资产净利率(%)
+  XSJLL?: number | null; // 销售净利率(%)
+  ZCFZL?: number | null; // 资产负债率(%)
+  QYCS?: number | null; // 权益乘数
+
+  // 银行专项
+  TOTALDEPOSITS?: number | null; // 总存款
+  GROSSLOANS?: number | null; // 贷款总额
+  LOAN_ADVANCES?: number | null; // 贷款及垫款
+  LTDRR?: number | null; // 存贷比
+  NET_INTEREST_MARGIN?: number | null; // 净息差(%)
+  NET_INTEREST_SPREAD?: number | null; // 净利差(%)
+  NONPERLOAN?: number | null; // 不良贷款率(%)
+  NON_PERFORMING_LOAN?: number | null; // 不良贷款余额
+  OVERDUE_LOANS?: number | null; // 逾期贷款
+  LOAN_PROVISION_RATIO?: number | null; // 拨贷比(%)
+  BLDKBBL?: number | null; // 拨备覆盖率(%)
+  NEWCAPITALADER?: number | null; // 资本充足率(%)
+  FIRST_ADEQUACY_RATIO?: number | null; // 一级资本充足率(%)
+  HXYJBCZL?: number | null; // 核心一级资本充足率(%)
+  CAPITAL_LEVERAGE_RATIO?: number | null; // 杠杆率(%)
+  LIQUIDITY_COVERAGE_RATIO?: number | null; // 流动性覆盖率(%)
+  REVENUE_RATIO?: number | null; // 成本收入比(%)
+  INTEREST_DEBT_RATIO?: number | null; // 计息负债占比(%)
+  STAFF_NUM?: number | null; // 员工人数
+  AVG_TOI?: number | null; // 人均营收
+  AVG_NET_PROFIT?: number | null; // 人均净利润
+
+  [key: string]: any;
+}
+
 export interface EastMoneyData {
   primaryBusiness: PrimaryBusinessResponseData[];
   eastMoneyCashFlow: EastMoneyCashFlowResponse[];
   dynamicData: DynamicData;
   dividendData: EastMoneyDividendResponse[];
+  mainIndicators: EastMoneyMainIndicatorResponse[] | null;
 }
 
 export interface SinaFinanceData {
@@ -239,6 +296,7 @@ export interface HKStockDataType {
   eastMoneyCashFlow: HKDetailItem[] | any[];
   dividendData: EastMoneyHKDividendResponse[] | null;
   dynamicData: DynamicData;
+  mainIndicators: null;
 }
 
 export type StockData = (EastMoneyData & SinaFinanceData) | HKStockDataType;

@@ -278,6 +278,101 @@ export interface RecentYearData {
   netProfit: number; // 最新归母净利润
 }
 
+/**
+ * 银行专用数据
+ *
+ * 银行的报表结构与制造业完全不同：没有毛利、存货、营运资本，
+ * 核心是「负债成本 × 生息资产规模 - 资产减值」。
+ * 这里的字段全部由原始报表 + 东方财富银行专项指标计算，金额单位统一为元，
+ * 比率字段统一为小数（0.0187 表示 1.87%），仅 `reported*` 系列沿用东财的百分数口径。
+ */
+export interface BankData {
+  year: string;
+
+  // ===== 规模 =====
+  totalAssets: number; // 总资产
+  grossLoans: number; // 发放贷款及垫款（总额）
+  netLoans: number; // 发放贷款及垫款净额
+  loanLossReserve: number; // 贷款损失准备
+  deposits: number; // 客户存款
+  interbankDeposits: number; // 同业存入及拆入
+  interbankPlacement: number; // 其中：同业存放款项
+  interbankBorrowing: number; // 拆入资金
+  bondsPayable: number; // 应付债券
+  centralBankBorrowing: number; // 向中央银行借款
+  sellRepo: number; // 卖出回购金融资产款
+  tradingLiabilities: number; // 交易性金融负债
+  equity: number; // 归母净资产
+
+  // ===== 生息资产结构 =====
+  cashAndCentralBank: number; // 现金及存放中央银行款项
+  dueFromBanks: number; // 存放同业款项
+  lendingToBanks: number; // 拆出资金
+  reverseRepo: number; // 买入返售金融资产
+  tradingAssets: number; // 交易性金融资产
+  amortizedCostAssets: number; // 以摊余成本计量的金融资产
+  otherDebtInvestments: number; // 其他债权投资
+  otherEquityInvestments: number; // 其他权益工具投资
+  investmentAssets: number; // 投资类生息资产（摊余成本 + 其他债权，2018 前为持有至到期 + 可供出售）
+
+  // ===== 利息收支与息差 =====
+  interestIncome: number; // 利息收入
+  interestExpense: number; // 利息支出
+  netInterestIncome: number; // 净利息收入
+  avgEarningAssets: number; // 平均生息资产
+  avgInterestBearingLiabilities: number; // 平均计息负债
+  earningAssetYield: number; // 生息资产收益率
+  liabilityCost: number; // 计息负债成本率
+  netInterestSpread: number; // 净利差（自算）
+  netInterestMargin: number; // 净息差（自算）
+
+  // ===== 利润表 =====
+  revenue: number; // 营业收入
+  netFeeIncome: number; // 手续费及佣金净收入
+  otherIncome: number; // 其他收入（营业收入 - 净利息收入 - 手续费净收入）
+  businessTax: number; // 营业税金及附加
+  operatingExpenses: number; // 业务及管理费用
+  creditImpairment: number; // 信用减值损失
+  otherImpairment: number; // 其他资产减值损失
+  ppop: number; // 拨备前利润（营业收入 - 营业税金及附加 - 业务及管理费用）
+  operatingProfit: number; // 营业利润
+  netProfit: number; // 净利润
+  parentNetProfit: number; // 归母净利润
+
+  // ===== 比率 =====
+  costIncomeRatio: number; // 成本收入比
+  netInterestIncomeRatio: number; // 净利息收入/营业收入
+  feeIncomeRatio: number; // 手续费净收入/营业收入
+  creditCostRatio: number; // 信用成本率（信用减值/平均贷款）
+  ppopOverParentNetProfit: number; // 拨备前利润/归母净利润
+  impairmentOverPpop: number; // 信用减值/拨备前利润
+  loanToDepositRatio: number; // 存贷比
+  loanProvisionRatio: number; // 拨贷比（贷款损失准备/贷款总额）
+
+  // ===== 东财银行专项（百分数口径） =====
+  reportedNetInterestMargin: number; // 东财披露净息差(%)
+  reportedNetInterestSpread: number; // 东财披露净利差(%)
+  nplRatio: number; // 不良贷款率(%)
+  nplAmount: number; // 不良贷款余额
+  overdueLoans: number; // 逾期贷款
+  overdueRatio: number; // 逾期贷款/贷款总额
+  provisionCoverage: number; // 拨备覆盖率(%)
+  reportedLoanProvisionRatio: number; // 东财披露拨贷比(%)
+  capitalAdequacy: number; // 资本充足率(%)
+  tier1Adequacy: number; // 一级资本充足率(%)
+  coreTier1Adequacy: number; // 核心一级资本充足率(%)
+  staffNum: number; // 员工人数
+  revenuePerStaff: number; // 人均营业收入
+  profitPerStaff: number; // 人均净利润
+
+  // ===== 回报与每股 =====
+  roe: number; // 加权ROE(%)
+  roa: number; // 总资产净利率(%)
+  equityMultiplier: number; // 权益乘数
+  bps: number; // 每股净资产
+  eps: number; // 基本每股收益
+}
+
 export interface ServiceData {
   [code: string | number]: {
     basicRevenueData: BasicRevenueData[];
@@ -298,5 +393,9 @@ export interface ServiceData {
     valuationData: ValuationData;
     dynamicData: DynamicData;
     recentYearData: RecentYearData;
+    /** 银行专用数据，仅银行股存在 */
+    bankData?: BankData[];
+    /** 银行专用数据（季度、累计值） */
+    bankDataQuarterly?: BankData[];
   };
 }
