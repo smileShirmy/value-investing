@@ -98,7 +98,7 @@
 
 ## 乳业是寡头竞争格局
 
-[乳业是寡头竞争格局（2026.12.25 forcode奇想录](https://mp.weixin.qq.com/s/7DcRYvJsUB3lAB8LXg2Leg)
+[乳业是寡头竞争格局（2026.12.25 forcode奇想录）](https://mp.weixin.qq.com/s/7DcRYvJsUB3lAB8LXg2Leg)
 
 **全文主旨**
 
